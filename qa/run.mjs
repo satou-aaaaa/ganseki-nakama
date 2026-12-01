@@ -134,7 +134,13 @@ await new Promise((r) => server.once("listening", r));
 const url = `http://127.0.0.1:${server.address().port}/`;
 const browser = await chromium.launch(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {});
 const errors = [];
-const TODAY = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+// 時計を「今日」の昼（日本時間）に止める。QA の途中で0時をまたいでも、ページと検査の「今日」がずれない
+// （2026-11-30 23:59 に始めた main の QA が、途中で日付が替わって落ちた。shared-workflows incidents/2026-12-01-qa-midnight-and-month.md）。
+// QA_DATE=YYYY-MM-DD でその日の問題で回せる（ci-failure の Issue に書かれた日で再現する）
+const TODAY = process.env.QA_DATE || new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+const FIXED = new Date(TODAY + "T03:00:00Z");
+const openCtx = browser.newContext.bind(browser);
+browser.newContext = async (o) => { const c = await openCtx(o); await c.clock.setFixedTime(FIXED); return c; };
 const dayBefore = (n) => new Date(Date.parse(TODAY) - n * 864e5).toISOString().slice(0, 10);
 async function newPage(w = 390, ctx) {
   const c = ctx || await browser.newContext({ viewport: { width: w, height: 800 } });
@@ -193,7 +199,7 @@ try {
   await p.reload(); await p.waitForTimeout(150); await p.click("#go-d");
   check("途中で閉じても続きから（同じ問題・まちがえた印のまま）", await p.locator(".ch.ng").count() === 1 && await p.evaluate(() => __nm.cur().i) === 0);
   await solve(p);
-  check("正解すると「正解」の判・なぜの説明・出典のリンク・★2（まちがい1回）", await p.locator(".ch.ok").count() === 1 && /正解/.test(await p.evaluate(() => getComputedStyle(document.querySelector(".ch.ok"), "::after").content)) && (await p.textContent(".verdict .why")).length > 20 && await p.locator(".verdict .src a").count() >= 1 && (await p.getAttribute(".verdict .stars", "aria-label")) === "星2つ");
+  check("正解すると「正解」の判・なぜの説明・出典のリンク・★2（まちがい1回）", await p.locator(".ch.ok").count() === 1 && /正解/.test(await p.evaluate(() => getComputedStyle(document.querySelector(".ch.ok"), "::after").content)) && (await p.textContent(".verdict .why")).length >= 15 && await p.locator(".verdict .src a").count() >= 1 && (await p.getAttribute(".verdict .stars", "aria-label")) === "星2つ"); // いちばん短い説明は砂岩の20字（> 20 だと今日の1問目が砂岩の日だけ落ちた。2026-12-15）
   await p.click("#next");
   await p.click("#hint");
   check("ヒント1は見るところを言う（答えは言わない）", (await p.textContent("#hintbox")).includes("💡") && await p.locator(".ch.ng").count() === 0);
@@ -310,7 +316,7 @@ try {
 
   // カレンダー・あとから：過去の日の記録を置いて見る。第1回から日がたっていなくても見られるよう、時計を10日進める
   {
-    const SHIFT = 10 * 864e5, TODAY = new Date(Date.now() + 9 * 3600e3 + SHIFT).toISOString().slice(0, 10), dayBefore = (n) => new Date(Date.parse(TODAY) - n * 864e5).toISOString().slice(0, 10);
+    const SHIFT = 10 * 864e5, TODAY = new Date(FIXED.getTime() + 9 * 3600e3 + SHIFT).toISOString().slice(0, 10), dayBefore = (n) => new Date(Date.parse(TODAY) - n * 864e5).toISOString().slice(0, 10);
     const cx = await browser.newContext({ viewport: { width: 390, height: 800 } });
     await cx.addInitScript((sh) => { const o = Date.now; Date.now = () => o() + sh; }, SHIFT);
     const q = await newPage(390, cx);
@@ -534,6 +540,8 @@ try {
 // 引き継ぎコード（shared-workflows template/qa/transfer-check.mjs）
 try {
   const sample = { "gnk-v1": JSON.stringify({ v: 1, tut: true, days: { "2026-11-13": { m: [0, 1, 0, 0, 2], k: ["reki", "sa", "chert", "horn", "henma"] } }, hdays: {}, adays: {}, dex: { "reki": 1, "dei": 1, "sekkai": 1, "chert": 1, "kessho": 1 }, runs: {}, kofi: {}, ach: {}, ebest: 7, t: 1 }), "gnk-fs": "3", "gnk-depth": JSON.stringify({ v: 1, rv: { "reki|x1": { s: 1, due: "2026-11-20", t: 5 } } }) }; // 復習の記録も引き継ぐかを見る（CodeRabbit ganseki-nakama#1）
+  // 引き継ぎの検査（ひな形の写し）は Node の今の時刻で控えを作るので、ページの時計は止めない
+  browser.newContext = openCtx;
   await checkTransfer({ browser, url, game: "ganseki-nakama", sample, check, open: async (pg) => { await firstClose(pg); } });
 } catch (e) { check("引き継ぎの検査が最後まで動く", false, e.message.split("\n")[0]); }
 await browser.close();
