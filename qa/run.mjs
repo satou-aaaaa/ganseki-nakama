@@ -139,6 +139,9 @@ const errors = [];
 // （2026-11-30 23:59 に始めた main の QA が、途中で日付が替わって落ちた。shared-workflows incidents/2026-12-01-qa-midnight-and-month.md）。
 // QA_DATE=YYYY-MM-DD でその日の問題で回せる（ci-failure の Issue に書かれた日で再現する）
 const TODAY = process.env.QA_DATE || new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+// 0時をまたぐ実行でも、検査の「今日」とページの「今日」がずれないよう、どの context も始めに決めた今日の昼で時計を止める（shared-workflows incidents/2026-12-01-qa-midnight-crossing.md）
+const unpinnedBrowser = Object.create(browser);
+{ const nc = browser.newContext.bind(browser); unpinnedBrowser.newContext = nc; browser.newContext = async (o) => { const c = await nc(o); await c.clock.setFixedTime(new Date(TODAY + "T03:00:00Z")); return c; }; }
 const FIXED = new Date(TODAY + "T03:00:00Z");
 const openCtx = browser.newContext.bind(browser);
 browser.newContext = async (o) => { const c = await openCtx(o); await c.clock.setFixedTime(FIXED); return c; };
@@ -543,7 +546,7 @@ try {
   const sample = { "gnk-v1": JSON.stringify({ v: 1, tut: true, days: { "2026-11-13": { m: [0, 1, 0, 0, 2], k: ["reki", "sa", "chert", "horn", "henma"] } }, hdays: {}, adays: {}, dex: { "reki": 1, "dei": 1, "sekkai": 1, "chert": 1, "kessho": 1 }, runs: {}, kofi: {}, ach: {}, ebest: 7, t: 1 }), "gnk-fs": "3", "gnk-depth": JSON.stringify({ v: 1, rv: { "reki|x1": { s: 1, due: "2026-11-20", t: 5 } } }) }; // 復習の記録も引き継ぐかを見る（CodeRabbit ganseki-nakama#1）
   // 引き継ぎの検査（ひな形の写し）は Node の今の時刻で控えを作るので、ページの時計は止めない
   browser.newContext = openCtx;
-  await checkTransfer({ browser, url, game: "ganseki-nakama", sample, check, open: async (pg) => { await firstClose(pg); } });
+  await checkTransfer({ browser: unpinnedBrowser, url, game: "ganseki-nakama", sample, check, open: async (pg) => { await firstClose(pg); } });
 } catch (e) { check("引き継ぎの検査が最後まで動く", false, e.message.split("\n")[0]); }
 await browser.close();
 server.close();
